@@ -8,7 +8,6 @@ load_dotenv()
 
 # Читаємо URL бази даних з .env
 DATABASE_URL = os.getenv("DATABASE_URL")
-
 # Перевіряємо чи задано DATABASE_URL
 if DATABASE_URL is None:
     raise ValueError("DATABASE_URL не задано в .env")

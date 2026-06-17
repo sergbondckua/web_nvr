@@ -1,0 +1,6 @@
+fastapi~=0.137.1
+SQLAlchemy~=2.0.51
+pydantic~=2.13.4
+python-dotenv~=1.2.2
+python-jose~=3.5.0
+bcrypt~=5.0.0
