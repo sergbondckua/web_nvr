@@ -1,10 +1,9 @@
-from enum import Enum
-
 from pydantic import BaseModel
 from typing import Optional
 from backend.enums import UserRole
 
 
+# --- Камери ---
 # Схема для створення камери
 class CameraCreate(BaseModel):
     name: str
@@ -20,9 +19,6 @@ class CameraUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
-# --- Камери ---
-
-
 # Схема для відповіді (те що повертаємо фронтенду)
 # Включає id та is_active які генеруються на бекенді
 class CameraResponse(BaseModel):
@@ -31,6 +27,7 @@ class CameraResponse(BaseModel):
     rtsp_url: str
     location: Optional[str] = None
     is_active: bool
+    hls_url: str = ""  # URL для браузера
 
     # Це дозволяє Pydantic читати дані з SQLAlchemy моделі
     model_config = {"from_attributes": True}
@@ -54,11 +51,14 @@ class UserResponse(BaseModel):
 
     model_config = {"from_attributes": True}
 
+
 # --- Токени ---
+
 
 class Token(BaseModel):
     access_token: str
     token_type: str  # завжди "bearer"
+
 
 class TokenData(BaseModel):
     username: Optional[str] = None

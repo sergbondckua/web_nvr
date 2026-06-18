@@ -5,7 +5,7 @@ import bcrypt
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from jose import jwt, JWTError
+import jwt
 from sqlalchemy.orm import Session
 
 from backend import schemas, models
@@ -51,7 +51,7 @@ def create_access_token(data: dict) -> str:
 
 
 def get_current_user(
-    token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
+    token_str: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
 ) -> User:
     """Отримує поточного користувача з токену"""
     credentials_exception = HTTPException(
@@ -61,7 +61,7 @@ def get_current_user(
     )
     try:
         # Розшифровка токена
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token_str, SECRET_KEY, algorithms=[ALGORITHM])
         username: str = payload.get("sub")
         role: str = payload.get("role")
 
@@ -70,7 +70,7 @@ def get_current_user(
 
         token_data = schemas.TokenData(username=username, role=role)
 
-    except JWTError:
+    except jwt.PyJWTError:
         raise credentials_exception
 
     # Шукаємо користувача в БД

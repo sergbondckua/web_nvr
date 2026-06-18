@@ -1,9 +1,12 @@
+from typing import Optional
+
 from fastapi import FastAPI, Depends, HTTPException
-from fastapi.security import OAuth2PasswordRequestForm
+from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
-from backend import schemas, models, auth
+from backend import schemas, models, auth, mediamtx
 from backend.database import engine, get_db
+from backend.enums import UserRole
 
 # Створюємо всі таблиці в БД якщо вони ще не існують
 # SQLAlchemy читає всі моделі та генерує SQL команди автоматично
@@ -12,13 +15,44 @@ models.Base.metadata.create_all(engine)
 # Ініціалізація програми FastAPI
 app = FastAPI(title="WebNVR", description="WebNVR API")
 
+# Необов'язковий токен — для ендпоінту реєстрації
+oauth2_scheme_optional = OAuth2PasswordBearer(
+    tokenUrl="/auth/login",
+    auto_error=False,
+)
 
 # --- Авторизація ---
 
 
 @app.post("/auth/register", response_model=schemas.UserResponse, status_code=201)
-def register(user_data: schemas.UserCreate, db: Session = Depends(get_db)):
+def register(
+    user_data: schemas.UserCreate,
+    db: Session = Depends(get_db),
+    token_str: Optional[str] = Depends(oauth2_scheme_optional),
+):
     """Створює нового користувача"""
+
+    # Перевіряємо кількість користувачів в системі
+    users_count = db.query(models.User).count()
+    if users_count == 0:
+        # першого користувача реєструємо адміном
+        role = UserRole.admin
+    else:
+        # якщо користувачів більше ніж 1, авторизація адміна
+        if token_str is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Для створення нового користувача, авторизуйтесь",
+            )
+        # перевіряємо токен
+        current_user = auth.get_current_user(token_str=token_str, db=db)
+
+        if current_user.role != UserRole.admin:
+            raise HTTPException(
+                status_code=403,
+                detail="Тільки адмін може створювати користувачів",
+            )
+        role = user_data.role
 
     # Перевіряємо чи є користувач з таким username
     existing_user = (
@@ -30,7 +64,7 @@ def register(user_data: schemas.UserCreate, db: Session = Depends(get_db)):
     new_user = models.User(
         username=user_data.username,
         hashed_password=auth.hash_password(user_data.password),
-        role=user_data.role,
+        role=role,
     )
 
     db.add(new_user)
@@ -91,7 +125,17 @@ def get_cameras(
     db: Session = Depends(get_db),
     _current_user: models.User = Depends(auth.get_current_user),
 ):
-    return db.query(models.Camera).all()
+    cameras = db.query(models.Camera).all()
+
+    # Додаємо HLS URL до кожної камери
+    result = []
+    for camera in cameras:
+        camera_dict = schemas.CameraResponse.model_validate(camera).model_dump()
+        camera_dict["hls_url"] = (
+            f"http://localhost:8888/{mediamtx.get_stream_name(camera.id)}"
+        )
+        result.append(camera_dict)
+    return result
 
 
 # Отримати одну камеру за id
@@ -110,7 +154,7 @@ def get_camera(
 # Створити камеру
 # Додавати/редагувати/видаляти можуть тільки адміни
 @app.post("/cameras", response_model=schemas.CameraResponse, status_code=201)
-def create_camera(
+async def create_camera(
     camera: schemas.CameraCreate,
     db: Session = Depends(get_db),
     _current_user: models.User = Depends(auth.require_admin),  # тільки адмін
@@ -119,12 +163,16 @@ def create_camera(
     db.add(new_camera)
     db.commit()
     db.refresh(new_camera)
+
+    # Додаємо потік в MediaMTX
+    await mediamtx.add_stream(new_camera.id, new_camera.rtsp_url)
+
     return new_camera
 
 
 # Оновити камеру
 @app.put("/cameras/{camera_id}", response_model=schemas.CameraResponse)
-def update_camera(
+async def update_camera(
     camera_id: int,
     camera_data: schemas.CameraUpdate,
     db: Session = Depends(get_db),
@@ -139,11 +187,16 @@ def update_camera(
 
     db.commit()
     db.refresh(camera)
+
+    # Якщо змінився RTSP URL — оновлюємо потік в MediaMTX
+    if camera_data.rtsp_url:
+        await mediamtx.update_stream(camera.id, camera.rtsp_url)
+
     return camera
 
 
 @app.delete("/cameras/{camera_id}", status_code=204)
-def delete_camera(
+async def delete_camera(
     camera_id: int,
     db: Session = Depends(get_db),
     _current_user: models.User = Depends(auth.require_admin),  # тільки адмін
@@ -151,6 +204,9 @@ def delete_camera(
     camera = db.query(models.Camera).filter(models.Camera.id == camera_id).first()
     if not camera:
         raise HTTPException(status_code=404, detail="Камера не знайдена")
+
+    # Видаляємо потік з MediaMTX
+    await mediamtx.remove_stream(camera.id)
 
     db.delete(camera)
     db.commit()

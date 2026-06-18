@@ -11,5 +11,17 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: mediamtx_webnvr
+    ports:
+      - "8554:8554"   # RTSP порт (приймає потоки з камер)
+      - "8888:8888"   # HLS порт (роздає браузеру)
+      - "8889:8889"   # WebRTC порт (на майбутнє)
+      - "9997:9997"   # MediaMTX API
+    volumes:
+      - ./mediamtx/mediamtx.yml:/mediamtx.yml  # наш конфіг
+    restart: unless-stopped
+
 volumes:
   postgres_data:
